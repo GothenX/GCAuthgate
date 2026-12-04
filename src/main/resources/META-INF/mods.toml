@@ -1,0 +1,63 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+issueTrackerURL="https://github.com/GothenX/GCAuthgate/issues"
+logoFile="logo.png"
+displayURL="https://github.com/GothenX/GCAuthgate"
+authors="Gothen"
+
+[[mods]]
+modId="gcauthgate"
+version="${mod_version}"
+displayName="GCAuthgate（鉴权门）"
+displayTest="IGNORE_ALL_VERSION"
+description='''
+一台 online-mode=true 的 Forge 服务器，同时放进来三种玩家：
+正版、皮肤站（LittleSkin 等 Yggdrasil 外置登录）、离线。
+
+【怎么做的】
+在服务端登录流程里接管「这个人到底登录过没有」的那一次校验，
+按 正版 → 皮肤站 → 离线 的顺序判定，任意一级通过就放行；
+放行之后完全走原版流程（加密、压缩、Forge 握手），
+不重写 login 状态机，也不和别的登录类模组抢。
+
+【身份不会串号】
+SEPARATE 模式（默认）给非正版身份打标记：
+  离线玩家   .Steve
+  皮肤站玩家  Steve.
+名字和 UUID 都与正版账号彽底分开，各自独立存档。
+不想打标记就把 login.mode 切成 OPEN，离线玩家直接用原名进服
+（代价是正版玩家不在时，别人也能用他的名字进来）。
+
+【配置】config/gcauthgate-common.toml
+  apiRoots           皮肤站 API 根地址，默认 LittleSkin，可填多个按序尝试
+  protectedNames     永不允许离线登录的名字，用来保护管理员 / OP
+  login.mode         SEPARATE（默认）或 OPEN
+  allowUnsignedChat  让离线玩家也能正常说话，绕开 enforce-secure-profile
+
+【要求】
+Minecraft 1.20.1 · Forge 47.3.20 及以上 · Java 17 · 仅服务端安装
+
+---
+A server-side mod that lets premium, Yggdrasil (LittleSkin) and offline
+players join the same online-mode=true Forge server, with separated
+identities so they never share an account.
+Requires Minecraft 1.20.1, Forge 47.3.20+; server side only.
+'''
+
+[[dependencies.gcauthgate]]
+    modId="forge"
+    mandatory=true
+    versionRange="${forge_range}"
+    ordering="NONE"
+    side="SERVER"
+
+[[dependencies.gcauthgate]]
+    modId="minecraft"
+    mandatory=true
+    versionRange="[1.20.1,1.20.2)"
+    ordering="NONE"
+    side="SERVER"
+
+[[mixins]]
+    config="gcauthgate.mixins.json"
