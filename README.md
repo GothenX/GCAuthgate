@@ -105,6 +105,9 @@
 	# VANILLA   = OfflinePlayer:<原始名字>，与离线服一致（默认）
 	# DECORATED = OfflinePlayer:<装饰后名字>，1.3.0 及更早的算法
 	uuidMode = "VANILLA"
+	# 离线玩家按名字去皮肤站查一次皮肤，查到就把站点签好的 textures 属性带上
+	# 站点里没这个号就是默认皮肤，不影响登录
+	skinLookupForOffline = true
 
 [auth]
 	# 单次 HTTP 探测超时

@@ -55,6 +55,7 @@ public class GCAuthgate {
         public final ForgeConfigSpec.ConfigValue<String> offlineNamePrefix;
         public final ForgeConfigSpec.ConfigValue<String> skinSiteNameSuffix;
         public final ForgeConfigSpec.ConfigValue<String> offlineUuidMode;
+        public final ForgeConfigSpec.BooleanValue skinLookupForOffline;
         public final ForgeConfigSpec.BooleanValue requireHttps;
         public final ForgeConfigSpec.BooleanValue rejectOpUuids;
         public final ForgeConfigSpec.BooleanValue useSiteUuidDirectly;
@@ -113,6 +114,10 @@ public class GCAuthgate {
                             "DECORATED —— OfflinePlayer:<装饰后的名字>，1.3.0 及更早版本的算法。",
                             "             如果你是从旧版升级、并且已经有离线玩家的存档，改成 DECORATED 才能接上。")
                     .define("uuidMode", "VANILLA");
+            skinLookupForOffline = b.comment("离线玩家按名字去皮肤站查一次皮肤（api/profiles/minecraft）",
+                            "查到就把站点签好的 textures 属性挂上去，客户端正常显示皮肤；查不到就是默认皮肤。",
+                            "只影响离线分支，皮肤站/正版玩家本来就是站点或 Mojang 给的。")
+                    .define("skinLookupForOffline", true);
             b.pop();
 
             b.comment("探测与限流").push("auth");
@@ -267,6 +272,14 @@ public class GCAuthgate {
                 return SPEC.isLoaded() ? LoginMode.parse(loginMode.get()) : LoginMode.SEPARATE;
             } catch (Exception e) {
                 return LoginMode.SEPARATE;
+            }
+        }
+
+        public boolean skinLookupForOffline() {
+            try {
+                return !SPEC.isLoaded() || skinLookupForOffline.get();
+            } catch (Exception e) {
+                return true;
             }
         }
 
