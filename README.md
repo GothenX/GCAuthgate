@@ -2,37 +2,37 @@
 
 让**正版玩家、皮肤站玩家、离线玩家**同时进入一台开启 `online-mode=true` 的 Forge 服务器。
 
-模组在服务端接管「这个玩家到底有没有登录过」的那一次校验，按顺序判定：
+模组在服务端接管「这个玩家到底有没有登录过」的那一次校验，三个来源**并行**探测：
 
-1. **Mojang 正版** —— 走官方 `sessionserver`，成功就用官方档案；
-2. **皮肤站（Yggdrasil 外置登录）** —— 依次请求配置里每个 API 根地址的
-   `/sessionserver/session/minecraft/hasJoined`，成功就用皮肤站返回的 UUID 与 `textures` 属性（皮肤直接生效，客户端不用装皮肤 Mod）；
-3. **离线** —— 前两者都失败时，按 `OfflinePlayer:<名字>` 生成和离线服完全一致的 UUID。
+1. **Mojang 正版** —— 官方 `sessionserver`，成功就用官方档案（UUID、皮肤签名属性都原样保留）；
+2. **皮肤站（Yggdrasil 外置登录）** —— 每个 API 根地址的
+   `/sessionserver/session/minecraft/hasJoined`，成功就用站点返回的 UUID 与 `textures` 属性（皮肤直接生效，客户端不用装皮肤 Mod）；
+3. **离线** —— 前两者都失败时，按 `OfflinePlayer:<原始名字>` 生成和离线服完全一致的 UUID。
 
-判定失败（被拒绝）时交回原版逻辑，玩家看到的仍是 `Failed to verify username`。
+明确拒绝（受保护名字、关闭离线、Mojang 不可达且配置为拒绝）时**直接踢人并给出原因**，不再回退到原版再查一次。
 
 ## 版本
 
 | 项 | 值 |
 | --- | --- |
-| 模组版本 | 1.3.0 |
+| 模组版本 | 1.4.0 |
 | Minecraft | 1.20.1 |
 | Forge | **47.3.20 及以上**（`mods.toml` 写的是 `[47.3.20,)`，47.x 全系可用） |
 | Java | 17 |
-| 端 | 仅服务端（客户端不用装，`displayTest=IGNORE_ALL_VERSION`，客户端缺模组不会报红） |
+| 端 | 仅服务端（客户端不用装；即使被塞进客户端 `mods/`，mixin 也不会应用，不会崩） |
 
 已在 **47.3.20** 与 **47.4.28** 两个真实服务端上分别实测通过。
 
 ## 安装
 
-1. 把 `GCAuthgate-1.3.0-forge-1.20.1.jar` 丢进服务端 `mods/`；
+1. 把 `GCAuthgate-1.4.0-forge-1.20.1.jar` 丢进服务端 `mods/`；
 2. 确认 `server.properties`：
-   - `online-mode=true`（必须，否则模组不参与流程）；
+   - `online-mode=true`（必须，否则模组完全不参与流程）；
    - `enforce-secure-profile=false`（建议，见下方「聊天」）；
 3. 启动一次，生成 `config/gcauthgate-common.toml`，按需修改后重启。
 
-> **不需要**在服务端加 `-javaagent:authlib-injector.jar`。本模组自己完成 Yggdrasil 校验；
-> 也不影响别人继续用 authlib-injector（两者可以共存，本模组先判定）。
+> **不需要**在服务端加 `-javaagent:authlib-injector.jar`。本模组自己完成 Yggdrasil 校验。
+> 但**别和服务端的 authlib-injector agent 同时用**：两者都改 `hasJoinedServer` 这一层，会互相覆盖、重复查询。
 
 ## 登录身份模式（重点）
 
@@ -45,24 +45,29 @@
 
 | 模式 | 行为 | 适不适合公开服 |
 | --- | --- | --- |
-| `SEPARATE`（默认/推荐） | 非正版身份**自动打标记**：离线 `Gothen` → `.Gothen`（点在前），皮肤站 `SkinGuy` → `SkinGuy.`（点在后）。名字和 UUID 都由打过标记的名字算出来，**与正版账号彽底隔离，绝不串号** | 适合 |
-| `OPEN`（不管名字） | 离线玩家**直接用原名**进服。正版玩家不在的时候，别人可以用他的名字进来，同名时服务端会同时存在两个玩家 | 只建议内部测试服 |
+| `SEPARATE`（默认/推荐） | 非正版身份**自动打标记**：离线 `Gothen` → `.Gothen`（点在前），皮肤站 `SkinGuy` → `SkinGuy.`（点在后）。名字与正版彻底分开 | 适合 |
+| `OPEN`（不管名字） | 离线玩家**直接用原名**进服。正版玩家不在时，别人可以用他的名字进来 | 只建议内部测试服 |
 
 细节：
 
-- 改名后仍裁剪到 16 字符上限（离线 `SixteenCharsName` → `.SixteenCharsNam`），标记里的非法字符会被剔除（`.` 和 `_` 保留）；
-- 英文句点不是 Minecraft 原版允许的用户名字符（原版只允许字母、数字、下划线），但服务端在登录后不再校验名字，实践里可用（Geyser 的 `.` 前缀同理）；个别第三方插件/命令如果自己做名字校验可能会拦，正式上线前用你的插件组合试一遍；
-- 两个标记都能留空，留空就等于该类身份不改名；也能填别的内容，比如 `offlineNamePrefix = "_"`；
-- 皮肤站玩家只改显示名，**UUID 仍然沿用皮肤站返回的那个**，所以数据不会错乱；想让皮肤站玩家也不改名，把 `skinSiteNameSuffix` 留空即可；
-- 已有的同名玩家在线时，本次离线登录会被拒绝（避免两个同名玩家同时在线把 tab 列表和命令搞乱）；
-- `protectedNames` 里的名字（OP/管理员）永远不接受离线登录，这条在两个模式下都生效。
+- 超长名字会裁剪到 16 字符，并补一段确定性短哈希，保证**不同原名不会被截成同一个身份**
+  （`AAAAAAAAAAAAAAAA` → `.AAAAAAAAA_1f2k` 这类，不会和 `AAAAAAAAAAAAAAAB` 撞）；
+- 标记里的非法字符会被剔除（`.` 和 `_` 保留）；两个标记都能留空，也能换成 `_` 之类；
+- **离线 UUID 默认和离线服一致**（`offline.uuidMode = VANILLA`），所以改 `offlineNamePrefix` 只是改显示名，
+  不会让全体离线玩家换身份、丢存档；从 1.3.0 升上来且已有存档的服，把 `uuidMode` 改成 `DECORATED` 才能接上；
+- 皮肤站玩家只改显示名，UUID 沿用站点返回值（与 authlib-injector 一致，数据不会错乱）；
+- `offline.protectedNames` 里的名字，**离线分支和皮肤站分支都会拦**；
+- 同一个身份已经在线时，重复登录会被拒绝，不会出现两个同名玩家。
+
+`OPEN` 模式还有个隐性坑：正版 UUID 和 `OfflinePlayer:` UUID 不是同一个，而 `usercache.json` 一个名字只能记一个 UUID，
+先后登录会互相覆盖，`ban` 会出现「封了却还能进」。生产服别开。
 
 ## 玩家怎么进
 
 - **正版玩家**：正常登录器启动，直接进。
-- **皮肤站玩家**：登录器里选 LittleSkin / 自建皮肤站（本质是客户端侧的 authlib-injector 注入），
-  客户端会把 `joinServer` 发给皮肤站，服务端再用同一个 serverId 去皮肤站 `hasJoined` 校验，通过后带皮肤进服。
-- **离线玩家**：任何离线启动器，走第三级判定。没有皮肤（除非装皮肤 Mod）。
+- **皮肤站玩家**：登录器里选 LittleSkin / 自建皮肤站（客户端侧 authlib-injector 注入），
+  客户端把 `joinServer` 发给皮肤站，服务端再用同一个 serverId 去皮肤站 `hasJoined` 校验。
+- **离线玩家**：任何离线启动器，走第三级判定。
 
 ## 完整配置
 
@@ -71,15 +76,22 @@
 	tryMojangFirst = true
 	# 是否把玩家 IP 一并给 Mojang，只在你开了 prevent-proxy-connections 时才需要
 	sendPlayerIp = false
-	# Mojang 挂掉/超时的时候是否直接拒绝登录
-	# 强烈建议保持 true：否则正版玩家会被判成离线号，产生两份玩家数据
+	# Mojang 挂掉/超时时是否直接拒绝登录，强烈建议 true
+	# 关掉的话正版玩家会被判成离线号，同一个人的数据会分裂成两份
 	denyWhenMojangUnreachable = true
 
 [skinSites]
-	# 按顺序尝试，任意一个校验通过就放行
+	# 并行尝试，任意一个通过且满足下面三条校验就放行
 	apiRoots = [
 		"https://littleskin.cn/api/yggdrasil"
 	]
+	# 只接受 https，防止中间人伪造「校验通过」
+	requireHttps = true
+	# 站点返回的 UUID 若在 ops.json 里，直接拒绝（防站点伪造管理员 UUID）
+	rejectOpUuids = true
+	# true = 直接采用站点 UUID（与 authlib-injector 一致）；false = 再用站点地址哈希一次
+	# 改成 false 后已有皮肤站玩家会换 UUID，等于重开档，慎用
+	useSiteUuidDirectly = true
 
 [login]
 	mode = "SEPARATE"
@@ -88,73 +100,94 @@
 
 [offline]
 	allowOfflineLogin = true
-	# 这些名字永远不接受离线登录，用来保护管理员/OP，防止被顶号
+	# 这些名字绝不接受离线/皮肤站登录，用来保护管理员
 	protectedNames = ["YourAdminName"]
+	# VANILLA   = OfflinePlayer:<原始名字>，与离线服一致（默认）
+	# DECORATED = OfflinePlayer:<装饰后名字>，1.3.0 及更早的算法
+	uuidMode = "VANILLA"
+
+[auth]
+	# 单次 HTTP 探测超时
+	timeoutMs = 4000
+	# 一次登录所有探测的总预算，超了就直接走离线判定
+	totalTimeoutMs = 6000
+	# 同一 IP 每分钟的登录尝试上限，0 = 不限（防刷接口）
+	attemptsPerMinute = 20
 
 [chat]
-	# enforce-secure-profile=true 时，离线玩家说话会被判「聊天消息验证失败」踢掉，
-	# 这里在玩家登录后把聊天解码器换成 unsigned，默认开启
+	# 仅对离线/皮肤站玩家放开未签名聊天，正版玩家的签名链不受影响
 	allowUnsignedChat = true
 
 [debug]
 	logEveryAuthAttempt = false
 ```
 
-自建 Blessing Skin 一般填 `https://你的域名/api/yggdrasil`。可以填多个，按顺序尝试。
+真正放行的登录（正版 / 皮肤站 / 离线）**一定会记一条 INFO 日志**，格式
+`[GCAuthgate] <名字> <- <IP> via mojang|site:<地址>|offline`，`debug` 只影响额外的探测细节。出事能查到是谁、从哪来、走的哪条路。
 
 ## 聊天与 `enforce-secure-profile`
 
 1.19+ 默认 `enforce-secure-profile=true`，要求聊天消息带 Mojang 签名的会话密钥。离线玩家拿不到，
-进服后一说话就会被判校验失败踢出去。本模组在玩家登录完成后把聊天解码器换成 `unsigned` 版本，
-所以理论上不用改 `server.properties`；但为稳妥起见，仍建议显式设置 `enforce-secure-profile=false`。
+一说话就会被踢。模组在**非正版玩家**登录完成后把该连接的聊天解码器换成 `unsigned`，
+正版玩家保持原样（举报所需的签名消息仍然有效）。为稳妥起见，仍建议显式设置 `enforce-secure-profile=false`。
 
 ## 安全提醒（务必看）
 
-**离线回退本身就是一个身份漏洞**。
+**离线回退本身就是一个身份漏洞。**
 
-- 用 `SEPARATE` 模式时，离线玩家只能拿到 `.名字` 这类身份，冒充正版名字没有意义；
-- 用 `OPEN` 模式时，任何知道你名字的人都能以这个名字进来，**只能用在你完全信任内部圈子的服**；
-- 无论哪种模式，都建议同时打开 `white-list=true`，或给离线玩家配一个密码登录类模组。
+- `SEPARATE` 模式下，离线玩家拿到的 `.名字` 与正版身份完全隔离，冒充没有意义；
+- `OPEN` 模式下，任何知道你名字的人都能进来，只适合完全信任的内部服；
+- `protectedNames` 一定要填上管理员/OP 的名字，公开服再配合 `white-list=true`。
 
-`denyWhenMojangUnreachable` 不要关：Mojang 抽风时把正版玩家放成离线号，
-会导致同一个人的玩家数据分裂成两份，事后很难合并。
+`denyWhenMojangUnreachable` 不要关：Mojang 抽风时把正版玩家当离线号，数据会分裂成两份，事后很难合。
+
+## 部署注意
+
+- **代理（BungeeCord / Velocity）场景不适用**：子服通常 `online-mode=false` + 转发数据，本模组的 mixin 根本不会触发。
+  请只装在直连（前置）服务器上。
+- 1.4.0 起三个来源是并行的，且共享 `auth.totalTimeoutMs` 预算，离线玩家进服不会再串行等十几秒。
+- 同一 IP 每分钟超过 `auth.attemptsPerMinute` 次登录会被直接拒绝，防止有人拿服务器当跳板刷 Mojang / 皮肤站。
 
 ## 实现说明（给改代码的人）
 
 - `LoginThreadMixin` 拦截 `ServerLoginPacketListenerImpl$1#run()` 里对
-  `MinecraftSessionService#hasJoinedServer` 的调用，把它换成三级判定。
-  返回非空 `GameProfile` 后，加密/压缩、Forge 握手、进入游戏全部沿用原版流程，
-  所以不需要重写整个 login 状态机，也不会和 FML 的登录扩展打架。
-- 该 mixin 全部使用 `remap = false`，且只依赖 authlib 的接口方法名（库类不做重映射），
-  因此**既不需要 refmap，也不依赖 SRG 名字**——换 Forge 小版本不会因为混淆名变化而崩。
-  （踩过的坑：直接 mixin `YggdrasilMinecraftSessionService` 不生效，因为 authlib 由
-  `ModuleClassLoader` 加载，不经过 Mixin 的转换层。）
-- 后缀是在**返回 GameProfile 之前**改名字，并重新计算离线 UUID，因此改名后是一个全新身份，
-  不会碰正版账号的 `playerdata`。
-- `ChatCompat` 用反射按**字段类型**查找聊天解码器字段（而不是按名字），避免 SRG 改名问题。
+  `MinecraftSessionService#hasJoinedServer` 的调用，换成 `AuthResolver.decide()`；
+  返回 `handled=false` 时才交还原版，`handled=true` 且 profile 为 null 时直接拒绝并给出可读原因。
+- 该 mixin 全部 `remap = false`，只依赖 authlib 的接口方法名（库类不做重映射），
+  所以**既不需要 refmap，也不依赖 SRG 名字**，换 Forge 小版本不会因混淆名变化而崩。
+  （踩过的坑：直接 mixin `YggdrasilMinecraftSessionService` 不生效，authlib 由 `ModuleClassLoader` 加载，不经 Mixin 转换层。）
+- `GCAuthgateMixinPlugin` 在非专用服务端返回 false，jar 被误装到客户端不会崩。
+- `ChatCompat` 按**字段类型**反射查找聊天解码器，避免 SRG 改名问题。
 
 ## 自己编译
 
-需要 JDK 17。
+需要 JDK 17 + Gradle 8.x。
 
 ```bash
-gradle build        # Gradle 8.x + JDK 17
-# 产物：build/libs/gcauthgate-1.3.0.jar
+gradle build
+# 产物：build/libs/gcauthgate-1.4.0.jar
 ```
 
-> 仓库里没有放 gradle wrapper（二进制文件），第一次用可以自己跑一次 `gradle wrapper` 生成。
-> `src/main/resources/logo.png` 是二进制图标，未随源码提交，构建时若缺失只是没有图标，不影响功能。
+> 仓库没放 gradle wrapper（二进制），可以自己 `gradle wrapper` 生成一次。
+> `src/main/resources/logo.png` 是二进制图标，未随源码提交，缺失只是没图标，不影响功能。
+
+## 从 1.3.0 升级
+
+- 离线 UUID 默认按 `VANILLA` 算（`OfflinePlayer:<原始名字>`）。**如果 1.3.0 时期已经有离线玩家存档**，
+  把 `offline.uuidMode` 设成 `DECORATED`，否则他们的身份会变、存档接不上；
+- 皮肤站 UUID 仍然沿用站点返回值，不需要动；
+- 1.3.0 没有 `[auth]` 段，新版首次启动会补上默认值。
 
 ## 已验证
 
-在真实 Forge 服务端（`online-mode=true`）+ 自写协议客户端上实测：
+真实 Forge 服务端（`online-mode=true`）+ 自写协议客户端：
 
 | 场景 | 47.3.20 | 47.4.28 |
 | --- | --- | --- |
-| 离线号（SEPARATE） | 进服，名字 `.OfflineTester`，UUID 由加点后的名字算出 | 同左（16 字符时 `.SixteenCharsNam`） |
-| 离线号（OPEN） | 进服，名字保持 `OfflineTester` | 通过 |
-| 皮肤站账号 | 进服，名字 `SkinGuy.`，UUID 来自皮肤站，携带 `textures` 属性 | 同左，通过 |
-| 受保护名字 + 离线 | 拒绝（`Failed to verify username`） | 通过 |
+| 离线号（SEPARATE） | 进服，`.OfflineTester` | 同左 |
+| 离线号（OPEN） | 进服，`OfflineTester` | 通过 |
+| 皮肤站账号 | 进服，`SkinGuy.`，UUID 来自皮肤站，带 `textures` | 同左，通过 |
+| 受保护名字 + 离线/皮肤站 | 拒绝 | 通过 |
 
 ## License
 
