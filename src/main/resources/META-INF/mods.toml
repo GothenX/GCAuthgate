@@ -30,10 +30,22 @@ SEPARATE 模式（默认）给非正版身份打标记：
 （代价是正版玩家不在时，别人也能用他的名字进来）。
 
 【配置】config/gcauthgate-common.toml
-  apiRoots           皮肤站 API 根地址，默认 LittleSkin，可填多个按序尝试
-  protectedNames     永不允许离线登录的名字，用来保护管理员 / OP
-  login.mode         SEPARATE（默认）或 OPEN
-  allowUnsignedChat  让离线玩家也能正常说话，绕开 enforce-secure-profile
+  skinSites.apiRoots      皮肤站 API 根地址，默认 LittleSkin，可填多个并行尝试
+  skinSites.requireHttps  只接受 https 的皮肤站（防中间人伪造校验通过）
+  skinSites.rejectOpUuids 皮肤站返回的 UUID 若属于 OP 直接拒绝（防站点伪造管理员）
+  offline.protectedNames  永不允许离线登录的名字，用来保护管理员 / OP
+  offline.uuidMode        离线 UUID：VANILLA（与离线服一致，默认）/ DECORATED（旧版算法）
+  login.mode              SEPARATE（默认）或 OPEN
+  auth.totalTimeoutMs     一次登录所有探测的总预算，默认 6000ms，并行执行
+  auth.attemptsPerMinute  同一 IP 每分钟的登录尝试上限，默认 20
+
+【1.4.0 修的东西】
+  · 皮肤站结果必须名字一致 + https + 非 OP UUID，才认
+  · 超长名字截断时补确定性短哈希，两个不同玩家不会再被截成同一个身份
+  · 离线 UUID 默认与离线服一致，改前缀不再让全体离线玩家换身份
+  · 拒绝登录时不再向下兜底再查一遍原版（旧版会白等两个超时）
+  · 三个来源并行探测，最大等待时间从「串行叠加」变成总预算内
+  · 未签名聊天只对离线/皮肤站玩家放开，正版玩家的签名链不受影响
 
 【要求】
 Minecraft 1.20.1 · Forge 47.3.20 及以上 · Java 17 · 仅服务端安装
