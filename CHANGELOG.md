@@ -6,7 +6,7 @@
 
 - 皮肤站结果要过三道校验才认：返回的 `name` 必须与请求一致、`apiRoots` 必须是 https（`requireHttps`）、
   UUID 不能在 `ops.json` 里（`rejectOpUuids`）。另提供 `useSiteUuidDirectly=false`，
-  用「站点地址 + 站点 UUID」再哈希一次，使多站点之间互相不可伪造（默认关，开了会换 UUID）
+  用「站点地址 + 站点 UUID」再哈希，使多站点之间互相不可伪造（默认关，开了会换 UUID）
 - `decorate()` 截断时补 4 位确定性短哈希（MD5 派生，非 `hashCode`），两个长名字不会再被截成同一个身份
 - 离线 UUID 与显示名解耦：新增 `offline.uuidMode`，默认 `VANILLA`（`OfflinePlayer:<原始名字>`），
   改前缀不再让全体离线玩家换身份；旧存档用 `DECORATED` 接上
