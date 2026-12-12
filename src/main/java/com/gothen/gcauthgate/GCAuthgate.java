@@ -1,37 +1,37 @@
 package com.gothen.gcauthgate;
 
-import net.minecraftforge.common.ForgeConfigSpec;
-import net.minecraftforge.fml.ModLoadingContext;
-import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.fml.config.ModConfig;
-import net.minecraftforge.fml.loading.FMLEnvironment;
+import net.neoforged.fml.ModContainer;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.config.ModConfig;
+import net.neoforged.fml.loading.FMLEnvironment;
+import net.neoforged.neoforge.common.ModConfigSpec;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.util.List;
 
 /**
- * GCAuthgate —— 让「正版 / 皮肤站 / 离线」三种玩家共存于一台 online-mode=true 的 Forge 服务器。
+ * GCAuthgate —— 让「正版 / 皮肤站 / 离线」三种玩家共存于一台 online-mode=true 的 NeoForge 服务器。
  */
 @Mod(GCAuthgate.MODID)
 public class GCAuthgate {
 
     public static final String MODID = "gcauthgate";
-    public static final String VERSION = "1.4.0";
+    public static final String VERSION = "1.5.0";
     public static final Logger LOGGER = LogManager.getLogger("GCAuthgate");
 
-    public static final ForgeConfigSpec SPEC;
+    public static final ModConfigSpec SPEC;
     public static final Conf CONFIG;
 
     static {
-        ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
+        ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
         CONFIG = new Conf(builder);
         SPEC = builder.build();
     }
 
-    public GCAuthgate() {
-        ModLoadingContext.get().registerConfig(ModConfig.Type.COMMON, SPEC, "gcauthgate-common.toml");
-        if (!FMLEnvironment.production) {
+    public GCAuthgate(ModContainer container) {
+        container.registerConfig(ModConfig.Type.COMMON, SPEC, "gcauthgate-common.toml");
+        if (!FMLEnvironment.isProduction()) {
             LOGGER.info("GCAuthgate 已加载（开发环境）");
         } else {
             LOGGER.info("GCAuthgate {} 已加载：正版优先 → 皮肤站 → 离线回退", VERSION);
@@ -44,27 +44,27 @@ public class GCAuthgate {
      */
     public static final class Conf {
 
-        public final ForgeConfigSpec.BooleanValue tryMojang;
-        public final ForgeConfigSpec.BooleanValue allowOffline;
-        public final ForgeConfigSpec.ConfigValue<List<? extends String>> skinSites;
-        public final ForgeConfigSpec.ConfigValue<List<? extends String>> protectedNames;
-        public final ForgeConfigSpec.BooleanValue sendIp;
-        public final ForgeConfigSpec.BooleanValue allowUnsignedChat;
-        public final ForgeConfigSpec.BooleanValue failOnMojangOutage;
-        public final ForgeConfigSpec.ConfigValue<String> loginMode;
-        public final ForgeConfigSpec.ConfigValue<String> offlineNamePrefix;
-        public final ForgeConfigSpec.ConfigValue<String> skinSiteNameSuffix;
-        public final ForgeConfigSpec.ConfigValue<String> offlineUuidMode;
-        public final ForgeConfigSpec.BooleanValue skinLookupForOffline;
-        public final ForgeConfigSpec.BooleanValue requireHttps;
-        public final ForgeConfigSpec.BooleanValue rejectOpUuids;
-        public final ForgeConfigSpec.BooleanValue useSiteUuidDirectly;
-        public final ForgeConfigSpec.IntValue timeoutMs;
-        public final ForgeConfigSpec.IntValue totalTimeoutMs;
-        public final ForgeConfigSpec.IntValue attemptsPerMinute;
-        public final ForgeConfigSpec.BooleanValue debug;
+        public final ModConfigSpec.BooleanValue tryMojang;
+        public final ModConfigSpec.BooleanValue allowOffline;
+        public final ModConfigSpec.ConfigValue<List<? extends String>> skinSites;
+        public final ModConfigSpec.ConfigValue<List<? extends String>> protectedNames;
+        public final ModConfigSpec.BooleanValue sendIp;
+        public final ModConfigSpec.BooleanValue allowUnsignedChat;
+        public final ModConfigSpec.BooleanValue failOnMojangOutage;
+        public final ModConfigSpec.ConfigValue<String> loginMode;
+        public final ModConfigSpec.ConfigValue<String> offlineNamePrefix;
+        public final ModConfigSpec.ConfigValue<String> skinSiteNameSuffix;
+        public final ModConfigSpec.ConfigValue<String> offlineUuidMode;
+        public final ModConfigSpec.BooleanValue skinLookupForOffline;
+        public final ModConfigSpec.BooleanValue requireHttps;
+        public final ModConfigSpec.BooleanValue rejectOpUuids;
+        public final ModConfigSpec.BooleanValue useSiteUuidDirectly;
+        public final ModConfigSpec.IntValue timeoutMs;
+        public final ModConfigSpec.IntValue totalTimeoutMs;
+        public final ModConfigSpec.IntValue attemptsPerMinute;
+        public final ModConfigSpec.BooleanValue debug;
 
-        Conf(ForgeConfigSpec.Builder b) {
+        Conf(ModConfigSpec.Builder b) {
             b.comment("是否先向 Mojang 官方验证（正版玩家走这条路径）").push("mojang");
             tryMojang = b.define("tryMojangFirst", true);
             sendIp = b.comment("是否把玩家 IP 一并发给 Mojang（prevent-proxy-connections 时才需要）")
@@ -79,6 +79,7 @@ public class GCAuthgate {
                     .push("skinSites");
             skinSites = b.defineListAllowEmpty("apiRoots",
                     List.of("https://littleskin.cn/api/yggdrasil"),
+                    () -> "https://littleskin.cn/api/yggdrasil",
                     o -> o instanceof String s && !s.isBlank());
             requireHttps = b.comment("要求 apiRoots 必须是 https（关掉等于允许明文校验，中间人可以伪造通过）")
                     .define("requireHttps", true);
@@ -107,8 +108,7 @@ public class GCAuthgate {
             b.comment("离线回退").push("offline");
             allowOffline = b.comment("前面两种验证都失败时，是否允许以离线身份进入")
                     .define("allowOfflineLogin", true);
-            protectedNames = b.comment("这些名字绝不接受离线登录（防止别人顶号管理员），皮肤站返回同名也会被拒")
-                    .defineListAllowEmpty("protectedNames", List.of(), o -> o instanceof String);
+            protectedNames = b.defineListAllowEmpty("protectedNames", List.of(), () -> "", o -> o instanceof String);
             offlineUuidMode = b.comment("离线 UUID 怎么算：",
                             "VANILLA   —— OfflinePlayer:<原始名字>，与离线服完全一致；改 offlineNamePrefix 不影响存档（默认，推荐）",
                             "DECORATED —— OfflinePlayer:<装饰后的名字>，1.3.0 及更早版本的算法。",

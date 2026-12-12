@@ -3,22 +3,27 @@ package com.gothen.gcauthgate;
 import com.gothen.gcauthgate.auth.AuthResolver;
 import net.minecraft.network.chat.SignedMessageChain;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraftforge.event.entity.player.PlayerEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 
 import java.lang.reflect.Field;
 
 /**
- * enforce-secure-profile=true 时，服务端会给每个连接装上 SignedMessageChain.Decoder.REJECT_ALL，
+ * enforce-secure-profile=true 时，服务端会给每个连接装上 {@code SignedMessageChain.Decoder}，
  * 离线玩家（拿不到 Mojang 签名的会话密钥）一说话就会被判「聊天消息验证失败」踢掉。
  * <p>
- * 1.4.0 起只对「非 Mojang 身份」生效：正版玩家的签名链（含举报所需的签名消息）原样保留，
- * 不会再出现「默认给全服关掉聊天签名」的副作用。
+ * 只对「非 Mojang 身份」生效：正版玩家的签名链（含举报所需的签名消息）原样保留，
+ * 不会出现「默认给全服关掉聊天签名」的副作用。
  * <p>
- * 用反射而不是 mixin，是为了不引入 refmap 依赖，换 Forge 小版本也不会因为 SRG 名字变化而崩。
+ * 26.1.2 适配点：{@code Decoder.unsigned(...)} 多了一个 {@code BooleanSupplier} 参数，
+ * 传的是 {@code server::enforceSecureProfile}——为 true 时拒绝未签名消息。我们给非正版玩家换成
+ * {@code () -> false}，等于「这条连接不强制签名」。
+ * <p>
+ * 用反射而不是 mixin，是为了不引入 refmap 依赖，换 NeoForge 小版本也不会因为字段名变化而崩
+ * （字段按类型找，不按名字）。
  */
-@Mod.EventBusSubscriber(modid = GCAuthgate.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE)
+@EventBusSubscriber(modid = GCAuthgate.MODID)
 public final class ChatCompat {
 
     private ChatCompat() {
@@ -41,7 +46,7 @@ public final class ChatCompat {
             for (Field field : conn.getClass().getDeclaredFields()) {
                 if (field.getType() == SignedMessageChain.Decoder.class) {
                     field.setAccessible(true);
-                    field.set(conn, SignedMessageChain.Decoder.unsigned(player.getUUID()));
+                    field.set(conn, SignedMessageChain.Decoder.unsigned(player.getUUID(), () -> false));
                     return;
                 }
             }
