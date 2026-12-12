@@ -1,6 +1,6 @@
 # GCAuthgate（鉴权门）
 
-让**正版玩家、皮肤站玩家、离线玩家**同时进入一台开启 `online-mode=true` 的 Forge 服务器。
+让**正版玩家、皮肤站玩家、离线玩家**同时进入一台开启 `online-mode=true` 的 NeoForge 服务器。
 
 模组在服务端接管「这个玩家到底有没有登录过」的那一次校验，三个来源**并行**探测：
 
@@ -15,17 +15,19 @@
 
 | 项 | 值 |
 | --- | --- |
-| 模组版本 | 1.4.0 |
-| Minecraft | 1.20.1 |
-| Forge | **47.3.20 及以上**（`mods.toml` 写的是 `[47.3.20,)`，47.x 全系可用） |
-| Java | 17 |
+| 模组版本 | 1.5.0 |
+| Minecraft | 26.1.2 |
+| NeoForge | **26.1.2.99 及以上**（`neoforge.mods.toml` 写的是 `[26.1.2.99,)`） |
+| Java | 25（26.1 起 Minecraft 本体就是 Java 25 字节码） |
 | 端 | 仅服务端（客户端不用装；即使被塞进客户端 `mods/`，mixin 也不会应用，不会崩） |
 
-已在 **47.3.20** 与 **47.4.28** 两个真实服务端上分别实测通过。
+1.5.0 是 26.1.2 的移植版：已按 26.1.2 的真实类结构（`ServerLoginPacketListenerImpl$1#run` 的字节码、
+authlib 7.0.63 的 `hasJoinedServer`/`ProfileResult`/不可变 `PropertyMap`）逐项对齐并编译通过；
+**尚未在真实 26.1.2 服务端上跑过起服联调**（见文末「移植与验证状态」）。
 
 ## 安装
 
-1. 把 `GCAuthgate-1.4.0-forge-1.20.1.jar` 丢进服务端 `mods/`；
+1. 把 `gcauthgate-1.5.0.jar` 丢进服务端 `mods/`（NeoForge 26.1.2.99+）；
 2. 确认 `server.properties`：
    - `online-mode=true`（必须，否则模组完全不参与流程）；
    - `enforce-secure-profile=false`（建议，见下方「聊天」）；
@@ -154,23 +156,32 @@
 ## 实现说明（给改代码的人）
 
 - `LoginThreadMixin` 拦截 `ServerLoginPacketListenerImpl$1#run()` 里对
-  `MinecraftSessionService#hasJoinedServer` 的调用，换成 `AuthResolver.decide()`；
+  `MinecraftSessionService#hasJoinedServer(String, String, InetAddress)` 的调用，换成 `AuthResolver.decide()`；
   返回 `handled=false` 时才交还原版，`handled=true` 且 profile 为 null 时直接拒绝并给出可读原因。
-- 该 mixin 全部 `remap = false`，只依赖 authlib 的接口方法名（库类不做重映射），
-  所以**既不需要 refmap，也不依赖 SRG 名字**，换 Forge 小版本不会因混淆名变化而崩。
-  （踩过的坑：直接 mixin `YggdrasilMinecraftSessionService` 不生效，authlib 由 `ModuleClassLoader` 加载，不经 Mixin 转换层。）
-- `GCAuthgateMixinPlugin` 在非专用服务端返回 false，jar 被误装到客户端不会崩。
-- `ChatCompat` 按**字段类型**反射查找聊天解码器，避免 SRG 改名问题。
+- **26.1.2 的关键变化**：authlib 7 把这次校验改成了
+  `hasJoinedServer(玩家名, serverHash, InetAddress) -> ProfileResult`（旧版是 `GameProfile -> GameProfile`），
+  玩家名由参数直接传入，返回值外面多包了一层 `ProfileResult`（record，额外的 `actions` 我们不管）。
+  放行时要自己 `new ProfileResult(profile)` 包回去。
+- **authlib 7 的 `GameProfile` 是不可变 record**：`properties()` 返回的 `PropertyMap` 内部固定用
+  `ImmutableMultimap.copyOf(...)`，`put`/`putAll` 会直接 `UnsupportedOperationException`。
+  所以属性必须先在 `HashMultimap` 里攒好，再 `new GameProfile(id, name, new PropertyMap(multimap))` 一次性构造。
+- 26.x 起 Minecraft 运行时就是官方名（不再混淆/SRG），mixin 全部 `remap = false`，不需要 refmap。
+- `GCAuthgateMixinPlugin` 在非专用服务端返回 false（`FMLEnvironment.getDist()`），jar 被误装到客户端不会崩。
+- `ChatCompat` 按**字段类型**反射查找聊天解码器；26.1.2 的 `Decoder.unsigned(UUID, BooleanSupplier)` 多了个
+  `server::enforceSecureProfile` 参数，非正版玩家这里传 `() -> false`。
+- 重复登录不再自己拦：26.x 原版在 `verifyLoginAndFinishConnectionSetup` 里用
+  `disconnectAllPlayersWithProfile(uuid)` 自动顶号，配置里也不再有相关开关。
 
 ## 自己编译
 
-需要 JDK 17 + Gradle 8.x。
+需要 **JDK 25** + Gradle 8.10+（用 ModDevGradle 2.0）。
 
 ```bash
 gradle build
-# 产物：build/libs/gcauthgate-1.4.0.jar
+# 产物：build/libs/gcauthgate-1.5.0.jar
 ```
 
+> 构建会从 `maven.neoforged.net` 拉 NeoForge 26.1.2 的 userdev 与 NeoForm 反编译产物（首次约 1~2 GB 依赖）。
 > 仓库没放 gradle wrapper（二进制），可以自己 `gradle wrapper` 生成一次。
 > `src/main/resources/logo.png` 是二进制图标，未随源码提交，缺失只是没图标，不影响功能。
 
@@ -181,16 +192,19 @@ gradle build
 - 皮肤站 UUID 仍然沿用站点返回值，不需要动；
 - 1.3.0 没有 `[auth]` 段，新版首次启动会补上默认值。
 
-## 已验证
+## 移植与验证状态（1.5.0）
 
-真实 Forge 服务端（`online-mode=true`）+ 自写协议客户端：
+| 项 | 状态 |
+| --- | --- |
+| 对着 26.1.2 真实 `server.jar` 编译 | 通过（javac 25，无 error） |
+| mixin 注入点核对 | `ServerLoginPacketListenerImpl$1#run` 里确实存在 `MinecraftSessionService.hasJoinedServer(String,String,InetAddress)ProfileResult`，描述符逐字对上 |
+| NeoForge API 核对 | `@Mod`/`ModContainer#registerConfig`/`ModConfigSpec`/`@EventBusSubscriber`/`ServerLifecycleHooks#getCurrentServer` 全部对着 l10n_26.1.x 源码核对过签名 |
+| 名字装饰 / 短哈希 / 离线 UUID | 单元自测通过（`.Gothen`、`Steve.`、`AAAAAAAAAA_gbox`、`OfflinePlayer:` 一致） |
+| 皮肤站档案解析（authlib 7 不可变属性） | 解析 + 属性复制自测通过 |
+| 真实 26.1.2 服务端起服联调 | **未做**（本机网络到 `maven.neoforged.net` 被挡，拉不到 NeoForge 运行库） |
 
-| 场景 | 47.3.20 | 47.4.28 |
-| --- | --- | --- |
-| 离线号（SEPARATE） | 进服，`.OfflineTester` | 同左 |
-| 离线号（OPEN） | 进服，`OfflineTester` | 通过 |
-| 皮肤站账号 | 进服，`SkinGuy.`，UUID 来自皮肤站，带 `textures` | 同左，通过 |
-| 受保护名字 + 离线/皮肤站 | 拒绝 | 通过 |
+1.4.0 时期在 47.3.20 / 47.4.28 两个真实 Forge 服务端上的联调结论（离线号、皮肤站号、受保护名字拒绝）依然成立，
+因为 `AuthResolver` 的判定逻辑与 1.4.0 逐行一致，只有「调用入口」和「档案对象构造」换了写法。
 
 ## License
 
