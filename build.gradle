@@ -1,26 +1,31 @@
 plugins {
     id 'java'
-    id 'net.minecraftforge.gradle' version '[6.0,6.2)'
+    id 'net.neoforged.moddev' version '2.0.140'
 }
 
-version = '1.4.0'
+version = '1.5.0'
 group = 'com.gothen.gcauthgate'
-base.archivesName = 'gcauthgate'
+base {
+    archivesName = 'gcauthgate'
+}
 
-java.toolchain.languageVersion = JavaLanguageVersion.of(17)
-
-minecraft {
-    mappings channel: 'official', version: '1.20.1'
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(25)
 }
 
 repositories {
     mavenCentral()
-    maven { url = 'https://maven.minecraftforge.net/' }
-    maven { url = 'https://repo.spongepowered.org/repository/maven-public/' }
 }
 
-dependencies {
-    minecraft 'net.minecraftforge:forge:1.20.1-47.3.20'
+neoForge {
+    // Minecraft 26.1.2 / NeoForge 26.1.2.x，需要 Java 25
+    version = '26.1.2.130'
+
+    mods {
+        'gcauthgate' {
+            sourceSet sourceSets.main
+        }
+    }
 }
 
 tasks.withType(JavaCompile).configureEach {
@@ -29,12 +34,12 @@ tasks.withType(JavaCompile).configureEach {
 
 tasks.named('processResources', ProcessResources).configure {
     var replaceProperties = [
-            mod_version: project.version,
-            mc_version : '1.20.1',
-            forge_range: '[47.3.20,)'
+            mod_version   : project.version,
+            mc_version    : '26.1.2',
+            neoforge_range: '[26.1.2.99,)'
     ]
     inputs.properties replaceProperties
-    filesMatching(['META-INF/mods.toml']) {
+    filesMatching(['META-INF/neoforge.mods.toml']) {
         expand replaceProperties
     }
 }
@@ -42,14 +47,12 @@ tasks.named('processResources', ProcessResources).configure {
 jar {
     manifest {
         attributes([
-                'Specification-Title'     : 'gcauthgate',
-                'Specification-Vendor'    : 'Gothen',
-                'Specification-Version'   : '1',
-                'Implementation-Title'    : 'gcauthgate',
-                'Implementation-Version'  : project.jar.archiveVersion,
-                'Implementation-Vendor'   : 'Gothen',
-                'MixinConfigs'            : 'gcauthgate.mixins.json'
+                'Specification-Title'   : 'gcauthgate',
+                'Specification-Vendor'  : 'Gothen',
+                'Specification-Version' : '1',
+                'Implementation-Title'  : 'gcauthgate',
+                'Implementation-Version': project.version,
+                'Implementation-Vendor' : 'Gothen'
         ])
     }
-    finalizedBy 'reobfJar'
 }

@@ -1,0 +1,73 @@
+name: Build and Release
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.2.0'
+
+      - name: Build
+        id: build
+        run: |
+          set +e
+          gradle build --no-daemon --stacktrace > build.log 2>&1
+          echo "gradle exit code: $?" >> build.log
+          echo "--- build/libs ---" >> build.log
+          ls -la build/libs >> build.log 2>&1
+          tail -n 120 build.log
+          if ls build/libs/*.jar >/dev/null 2>&1; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          TAG=v1.5.0
+          if [ "${{ steps.build.outputs.ok }}" = "true" ]; then
+            JAR=$(ls build/libs/*.jar | grep -v -- '-sources' | grep -v -- '-javadoc' | head -1)
+            ASSET="$JAR#gcauthgate-1.5.0.jar"
+          else
+            ASSET="build.log#build-failed.log"
+          fi
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" "$ASSET" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "GCAuthgate 1.5.0 · NeoForge 26.1.2" \
+              --notes-file .github/release-notes-1.5.0.md
+          fi
