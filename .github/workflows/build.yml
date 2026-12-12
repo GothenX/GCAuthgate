@@ -69,5 +69,5 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
               --title "GCAuthgate 1.5.0 · NeoForge 26.1.2" \
-              --notes-file .github/release-notes-1.5.0.md
+              --notes "NeoForge 26.1.2 服务端：正版 / 皮肤站 / 离线玩家共存，离线与皮肤站身份跳过档案公钥签名校验。"
           fi
