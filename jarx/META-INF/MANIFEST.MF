@@ -1,8 +1,0 @@
-Manifest-Version: 1.0
-Specification-Title: gcauthgate
-Specification-Vendor: Gothen
-Specification-Version: 1
-Implementation-Title: gcauthgate
-Implementation-Version: 1.5.0
-Implementation-Vendor: Gothen
-

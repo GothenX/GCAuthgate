@@ -1,7 +1,5 @@
-.gradle/
 build/
-run/
-out/
-*.iml
-.idea/
-.vscode/
+*.jar
+*.zip
+*.log
+.gradle/
