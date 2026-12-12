@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.gothen.gcauthgate.mixin",
+  "plugin": "com.gothen.gcauthgate.mixin.GCAuthgateMixinPlugin",
+  "mixins": [
+    "LoginThreadMixin",
+    "ProfileKeyMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
