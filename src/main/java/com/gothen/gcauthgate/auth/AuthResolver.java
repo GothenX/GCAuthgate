@@ -8,15 +8,12 @@ import com.gothen.gcauthgate.GCAuthgate;
 import com.gothen.gcauthgate.LoginMode;
 import com.gothen.gcauthgate.OfflineUuidMode;
 import com.mojang.authlib.GameProfile;
-import com.google.common.collect.HashMultimap;
-import com.google.common.collect.Multimap;
 import com.mojang.authlib.properties.Property;
-import com.mojang.authlib.properties.PropertyMap;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.players.NameAndId;
 import net.minecraft.server.players.PlayerList;
-import net.neoforged.neoforge.server.ServerLifecycleHooks;
+import net.minecraftforge.server.ServerLifecycleHooks;
 
+import javax.annotation.Nullable;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
@@ -42,7 +39,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * 三级鉴权：Mojang 正版 → 皮肤站（Yggdrasil 外置登录）→ 离线。
  * <p>
- * 三态决策 + 并发探测：
+ * 1.4.0 起改成「三态决策 + 并发探测」：
  * <ul>
  *   <li>三个来源并行探测，整体受 {@code auth.totalTimeoutMs} 约束，最坏不会串行叠加到十几秒；</li>
  *   <li>返回 {@link Decision}，明确区分「已处理（放行/拒绝）」与「不参与（交还原版）」，
@@ -51,8 +48,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   <li>离线 UUID 默认与 vanilla 离线服一致（{@code OfflinePlayer:<原始名字>}），改前缀不再伤存档；</li>
  *   <li>装饰名截断时拼一段确定性短哈希，避免两个长名字被截成同一个身份。</li>
  * </ul>
- * 26.1.2 适配点：authlib 7 的 {@code GameProfile} 变成 record（id()/name()/properties()），
- * OP 判定改成 {@code PlayerList#isOp(NameAndId)}（UUID 之外还带名字）。
  */
 public final class AuthResolver {
 
@@ -72,14 +67,14 @@ public final class AuthResolver {
     private static final Map<String, long[]> ATTEMPTS = new ConcurrentHashMap<>();
     private static final AtomicInteger WARN_ONCE = new AtomicInteger();
     /** 离线玩家名字 -> textures 属性；NO_SKIN 表示查过、站点里没这个号。 */
-    private static final Property NO_SKIN = new Property("textures", "", "");
+    private static final Property NO_SKIN = new Property("textures", "", (String) null);
     private static final Map<String, Property> SKIN_CACHE = new ConcurrentHashMap<>();
 
     private AuthResolver() {
     }
 
     /** 登录判定结果。handled=false 表示本模组完全不参与，应当交还原版逻辑。 */
-    public record Decision(GameProfile profile, boolean handled, String reason) {
+    public record Decision(@Nullable GameProfile profile, boolean handled, @Nullable String reason) {
 
         static Decision allow(GameProfile profile) {
             return new Decision(profile, true, null);
@@ -96,7 +91,7 @@ public final class AuthResolver {
 
     private enum State {OK, INVALID, MALFORMED, UNAVAILABLE}
 
-    private record Probe(GameProfile profile, State state) {
+    private record Probe(@Nullable GameProfile profile, State state) {
         static Probe ok(GameProfile p) {
             return new Probe(p, State.OK);
         }
@@ -116,7 +111,8 @@ public final class AuthResolver {
 
     // ------------------------------------------------------------------ 对外入口
 
-    public static Decision decide(String username, String serverIdHash, InetAddress address) {
+    public static Decision decide(GameProfile requested, String serverIdHash, @Nullable InetAddress address) {
+        String username = requested.getName();
         GCAuthgate.Conf conf = GCAuthgate.CONFIG;
 
         if (!underRateLimit(address)) {
@@ -144,7 +140,7 @@ public final class AuthResolver {
         if (mojang != null) {
             Probe probe = await(mojang, deadline);
             if (probe != null && probe.state() == State.OK) {
-                PREMIUM.add(probe.profile().id());
+                PREMIUM.add(probe.profile().getId());
                 info(username, address, "mojang", null);
                 return Decision.allow(probe.profile());
             }
@@ -163,17 +159,17 @@ public final class AuthResolver {
                 continue;
             }
             GameProfile profile = probe.profile();
-            if (!profile.name().equalsIgnoreCase(username)) {
+            if (!profile.getName().equalsIgnoreCase(username)) {
                 GCAuthgate.LOGGER.warn("[GCAuthgate] 皮肤站 {} 返回的名字({}) 与请求的 {} 不一致，拒绝",
-                        root, profile.name(), username);
+                        root, profile.getName(), username);
                 continue;
             }
-            if (isProtected(profile.name())) {
+            if (isProtected(profile.getName())) {
                 GCAuthgate.LOGGER.warn("[GCAuthgate] {} 在 protectedNames 中，拒绝皮肤站登录（{}）", username, root);
                 continue;
             }
             if (conf.rejectOpUuids() && isOp(profile)) {
-                GCAuthgate.LOGGER.warn("[GCAuthgate] 皮肤站 {} 返回的 UUID 属于 OP，已拒绝（疑似伪造）: {}", root, profile.id());
+                GCAuthgate.LOGGER.warn("[GCAuthgate] 皮肤站 {} 返回的 UUID 属于 OP，已拒绝（疑似伪造）: {}", root, profile.getId());
                 continue;
             }
             GameProfile result = finishSiteProfile(profile, root, conf);
@@ -195,15 +191,18 @@ public final class AuthResolver {
                 : username;
         UUID id = offlineUuid(username, display, conf.uuidMode());
 
-        // authlib 7 起 PropertyMap 是不可变的：属性要先在可变 Multimap 里攒好，再一次性构造 GameProfile
-        Multimap<String, Property> offlineProps = HashMultimap.create();
+        if (isIdentityOnline(id, display)) {
+            GCAuthgate.LOGGER.warn("[GCAuthgate] {} 对应的身份已在线（{}），拒绝本次登录", username, display);
+            return Decision.deny("already online");
+        }
+
+        GameProfile offlineProfile = new GameProfile(id, display);
         if (conf.skinLookupForOffline()) {
             Property texture = findOfflineTexture(username, roots, deadline);
             if (texture != null) {
-                offlineProps.put("textures", texture);
+                offlineProfile.getProperties().put("textures", texture);
             }
         }
-        GameProfile offlineProfile = new GameProfile(id, display, new PropertyMap(offlineProps));
 
         info(username, address, "offline", null);
         return Decision.allow(offlineProfile);
@@ -229,16 +228,16 @@ public final class AuthResolver {
 
     /** 只改显示名；UUID 默认沿用站点返回的那个（与 authlib-injector 一致，不破坏已有存档）。 */
     private static GameProfile finishSiteProfile(GameProfile profile, String apiRoot, GCAuthgate.Conf conf) {
-        UUID id = conf.useSiteUuidDirectly() ? profile.id() : namespacedSiteUuid(apiRoot, profile.id());
+        UUID id = conf.useSiteUuidDirectly() ? profile.getId() : namespacedSiteUuid(apiRoot, profile.getId());
         String name = conf.mode() == LoginMode.SEPARATE
-                ? decorate(profile.name(), "", conf.skinSiteNameSuffix())
-                : profile.name();
-        if (id.equals(profile.id()) && name.equals(profile.name())) {
+                ? decorate(profile.getName(), "", conf.skinSiteNameSuffix())
+                : profile.getName();
+        if (id.equals(profile.getId()) && name.equals(profile.getName())) {
             return profile;
         }
-        Multimap<String, Property> copied = HashMultimap.create();
-        copied.putAll(profile.properties());
-        return new GameProfile(id, name, new PropertyMap(copied));
+        GameProfile renamed = new GameProfile(id, name);
+        profile.getProperties().forEach(renamed.getProperties()::put);
+        return renamed;
     }
 
     /** 用「站点地址 + 站点内 UUID」再哈希一次，使各站点之间不可互相伪造。 */
@@ -253,7 +252,7 @@ public final class AuthResolver {
      * 名字前后加标记并裁剪到 16 字符。超长时拼一段确定性短哈希，保证「不同原名 → 不同装饰名」，
      * 不会出现两个 16 字符 ID 被截成同一个身份的情况。
      */
-    static String decorate(String name, String prefix, String suffix) {
+    static String decorate(String name, @Nullable String prefix, @Nullable String suffix) {
         String pre = sanitize(prefix);
         String suf = sanitize(suffix);
         if (pre.isEmpty() && suf.isEmpty()) {
@@ -309,7 +308,7 @@ public final class AuthResolver {
         }
     }
 
-    private static String sanitize(String s) {
+    private static String sanitize(@Nullable String s) {
         return s == null ? "" : s.replaceAll("[^A-Za-z0-9_.]", "");
     }
 
@@ -335,6 +334,7 @@ public final class AuthResolver {
     }
 
     /** 等到 deadline 为止；超时或异常一律当作「不可用」，绝不让登录线程无限等。 */
+    @Nullable
     private static Probe await(Future<Probe> future, long deadline) {
         try {
             long left = deadline - System.currentTimeMillis();
@@ -349,7 +349,7 @@ public final class AuthResolver {
         }
     }
 
-    private static Probe queryMojang(String username, String serverIdHash, InetAddress address) {
+    private static Probe queryMojang(String username, String serverIdHash, @Nullable InetAddress address) {
         StringBuilder url = new StringBuilder(MOJANG_HAS_JOINED)
                 .append("?username=").append(enc(username))
                 .append("&serverId=").append(enc(serverIdHash))
@@ -434,17 +434,17 @@ public final class AuthResolver {
         }
     }
 
+    @Nullable
     private static GameProfile parse(JsonObject obj, String fallbackName) {
         if (!obj.has("id") || !obj.has("name")) {
             return null;
         }
         try {
-            UUID id = undashed(obj.get("id").getAsString());
-            String name = obj.get("name").getAsString();
-            Multimap<String, Property> props = HashMultimap.create();
+            GameProfile profile = new GameProfile(undashed(obj.get("id").getAsString()),
+                    obj.get("name").getAsString());
             if (obj.has("properties") && obj.get("properties").isJsonArray()) {
-                JsonArray propArray = obj.getAsJsonArray("properties");
-                for (JsonElement el : propArray) {
+                JsonArray props = obj.getAsJsonArray("properties");
+                for (JsonElement el : props) {
                     if (!el.isJsonObject()) {
                         continue;
                     }
@@ -452,16 +452,14 @@ public final class AuthResolver {
                     if (!prop.has("name") || !prop.has("value")) {
                         continue;
                     }
-                    String propName = prop.get("name").getAsString();
+                    String name = prop.get("name").getAsString();
                     String value = prop.get("value").getAsString();
                     String signature = prop.has("signature") && !prop.get("signature").isJsonNull()
                             ? prop.get("signature").getAsString() : null;
-                    props.put(propName, signature == null
-                            ? new Property(propName, value)
-                            : new Property(propName, value, signature));
+                    profile.getProperties().put(name, new Property(name, value, signature));
                 }
             }
-            return new GameProfile(id, name, new PropertyMap(props));
+            return profile;
         } catch (Exception e) {
             GCAuthgate.LOGGER.warn("[GCAuthgate] 解析验证结果失败（{}）: {}", fallbackName, e.toString());
             return null;
@@ -475,6 +473,7 @@ public final class AuthResolver {
      * 这里按名字去配置的皮肤站查一次（api/profiles/minecraft -> profile/<uuid>?unsigned=false），
      * 查到就把站点签好的 textures 属性挂上去，客户端就能正常显示皮肤；查不到就是默认皮肤。
      */
+    @Nullable
     private static Property findOfflineTexture(String username, List<String> roots, long deadline) {
         String cacheKey = username.toLowerCase(Locale.ROOT);
         Property cached = SKIN_CACHE.get(cacheKey);
@@ -523,9 +522,7 @@ public final class AuthResolver {
                     }
                     String signature = prop.has("signature") && !prop.get("signature").isJsonNull()
                             ? prop.get("signature").getAsString() : null;
-                    Property texture = signature == null
-                            ? new Property("textures", prop.get("value").getAsString())
-                            : new Property("textures", prop.get("value").getAsString(), signature);
+                    Property texture = new Property("textures", prop.get("value").getAsString(), signature);
                     remember(cacheKey, texture);
                     return texture;
                 }
@@ -546,16 +543,19 @@ public final class AuthResolver {
         SKIN_CACHE.put(key, property);
     }
 
+    @Nullable
     private static JsonElement getJson(String url, long deadline) {
         return request(url, null, deadline);
     }
 
+    @Nullable
     private static JsonElement postJson(String url, String body, long deadline) {
         return request(url, body, deadline);
     }
 
     /** 只用于皮肤查询的轻量请求；失败一律返回 null，不影响登录主流程。 */
-    private static JsonElement request(String url, String body, long deadline) {
+    @Nullable
+    private static JsonElement request(String url, @Nullable String body, long deadline) {
         HttpURLConnection conn = null;
         long left = deadline - System.currentTimeMillis();
         int timeout = (int) Math.max(500, Math.min(GCAuthgate.CONFIG.timeoutMs(), left));
@@ -602,13 +602,26 @@ public final class AuthResolver {
     private static boolean isOp(GameProfile profile) {
         try {
             MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
-            return server != null && server.getPlayerList().isOp(new NameAndId(profile));
+            return server != null && server.getPlayerList().isOp(profile);
         } catch (Throwable ignored) {
             return false;
         }
     }
 
-    private static boolean underRateLimit(InetAddress address) {
+    private static boolean isIdentityOnline(UUID id, String name) {
+        try {
+            MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
+            if (server == null) {
+                return false;
+            }
+            PlayerList list = server.getPlayerList();
+            return list.getPlayerByName(name) != null || list.getPlayer(id) != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean underRateLimit(@Nullable InetAddress address) {
         int limit = GCAuthgate.CONFIG.attemptsPerMinute();
         if (limit <= 0 || address == null) {
             return true;
@@ -624,7 +637,7 @@ public final class AuthResolver {
     }
 
     /** 离线/皮肤站登录无条件记一条 INFO（含来源 IP），出事才有据可查；正版登录只在 debug 下记。 */
-    private static void info(String username, InetAddress address, String via, String detail) {
+    private static void info(String username, @Nullable InetAddress address, String via, @Nullable String detail) {
         String ip = address == null ? "?" : address.getHostAddress();
         if ("mojang".equals(via)) {
             if (GCAuthgate.CONFIG.debug()) {

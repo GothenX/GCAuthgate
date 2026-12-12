@@ -1,10 +1,12 @@
 {
   "required": true,
-  "minVersion": "0.8",
+  "minVersion": "0.8.5",
   "package": "com.gothen.gcauthgate.mixin",
+  "compatibilityLevel": "JAVA_17",
   "plugin": "com.gothen.gcauthgate.mixin.GCAuthgateMixinPlugin",
   "mixins": [
-    "LoginThreadMixin"
+    "LoginThreadMixin",
+    "ProfileKeyMixin"
   ],
   "injectors": {
     "defaultRequire": 1
