@@ -25,36 +25,42 @@ description='''
 SEPARATE 模式（默认）给非正版身份打标记：
   离线玩家   .Steve
   皮肤站玩家  Steve.
-名字和 UUID 都与正版账号彻底分开，各自独立存档。
-不想打标记就把 login.mode 切成 OPEN，离线玩家直接用原名进服
-（代价是正版玩家不在时，别人也能用他的名字进来）。
+名字与 UUID 都和正版账号彻底分开，各自独立存档。
+不想打标记就把 login.mode 切成 OPEN。
 
-【配置】config/gcauthgate-common.toml
-  skinSites.apiRoots      皮肤站 API 根地址，默认 LittleSkin，可填多个并行尝试
-  skinSites.requireHttps  只接受 https 的皮肤站（防中间人伪造校验通过）
-  skinSites.rejectOpUuids 皮肤站返回的 UUID 若属于 OP 直接拒绝（防站点伪造管理员）
-  offline.protectedNames  永不允许离线登录的名字，用来保护管理员 / OP
-  offline.uuidMode        离线 UUID：VANILLA（与离线服一致，默认）/ DECORATED（旧版算法）
-  login.mode              SEPARATE（默认）或 OPEN
-  auth.totalTimeoutMs     一次登录所有探测的总预算，默认 6000ms，并行执行
-  auth.attemptsPerMinute  同一 IP 每分钟的登录尝试上限，默认 20
+【A / B 两种开服模式】config/gcauthgate/config.json
+  mode.value = "fresh"   A 模式：新开服就装本模组，走现有逻辑
+  mode.value = "legacy"  B 模式：老服后加装。玩家第一次进来时，
+                         先在旧存档里按名字找到原来的 UUID，
+                         把 playerdata / stats / advancements 复制一份到新 UUID，
+                         旧档原样保留，随时可以回退
 
-【1.4.0 修的东西】
-  · 皮肤站结果必须名字一致 + https + 非 OP UUID，才认
-  · 超长名字截断时补确定性短哈希，两个不同玩家不会再被截成同一个身份
-  · 离线 UUID 默认与离线服一致，改前缀不再让全体离线玩家换身份
-  · 拒绝登录时不再向下兜底再查一遍原版（旧版会白等两个超时）
-  · 三个来源并行探测，最坏等待时间从「串行叠加」变成总预算内
-  · 未签名聊天只对离线/皮肤站玩家放开，正版玩家的签名链不受影响
+【配置】config/gcauthgate/config.json（JSON，首次启动自动生成）
+  mode.value                    fresh（A）/ legacy（B）
+  skinSites.apiRoots            皮肤站 API 根地址，默认 LittleSkin，可填多个并行尝试
+  skinSites.requireHttps        只接受 https 的皮肤站（防中间人伪造校验通过）
+  skinSites.rejectOpUuids       皮肤站返回的 UUID 若属于 OP 直接拒绝（防站点伪造管理员）
+  offline.protectedNames        永不允许离线登录的名字，用来保护管理员 / OP
+  offline.uuidMode              离线 UUID：VANILLA（与离线服一致，默认）/ DECORATED
+  offline.skinLookupForOffline  离线玩家按名字去皮肤站找皮肤，默认开
+  login.mode                    SEPARATE（默认）或 OPEN
+  auth.totalTimeoutMs           一次登录所有探测的总预算，默认 6000ms，并行执行
+  auth.attemptsPerMinute        同一 IP 每分钟的登录尝试上限，默认 20
+  client.acceptThirdPartySkins  客户端装本 jar 时是否接受非 Mojang 签名的皮肤，默认开
+
+【皮肤】
+1.20.1 客户端在 SkinManager 里写死 requireSecure=true：
+authlib 只认 Mojang 签名的 textures 属性，且只允许 *.minecraft.net 的贴图地址。
+所以服务端把皮肤塞进 GameProfile 也没用，别人看到的永远是默认皮肤，
+只有玩家自己（UUID 等于本机账号）能看到自己的皮肤。
+本模组的做法：
+  · 服务端：皮肤站 / 离线的 textures 属性原样带到 ServerPlayer，不做任何剥离；
+  · 客户端（可选装）：跳过签名与域名校验，直接解码服务端给的贴图地址。
+两端都装，皮肤就对全员可见；客户端不装也不会崩，只是回到默认皮肤。
 
 【要求】
-Minecraft 1.20.1 · Forge 47.3.20 及以上 · Java 17 · 仅服务端安装
-
----
-A server-side mod that lets premium, Yggdrasil (LittleSkin) and offline
-players join the same online-mode=true Forge server, with separated
-identities so they never share an account.
-Requires Minecraft 1.20.1, Forge 47.3.20+; server side only.
+Minecraft 1.20.1 · Forge 47.3.20 及以上 · Java 17
+服务端必装；想让第三方皮肤对全员可见时，客户端也装同一个 jar。
 '''
 
 [[dependencies.gcauthgate]]
@@ -62,14 +68,20 @@ Requires Minecraft 1.20.1, Forge 47.3.20+; server side only.
     mandatory=true
     versionRange="${forge_range}"
     ordering="NONE"
-    side="SERVER"
+    side="BOTH"
 
 [[dependencies.gcauthgate]]
     modId="minecraft"
     mandatory=true
     versionRange="[1.20.1,1.20.2)"
     ordering="NONE"
-    side="SERVER"
+    side="BOTH"
 
 [[mixins]]
     config="gcauthgate.mixins.json"
+
+# 客户端皮肤兼容（只有客户端装本 jar 时才加载）：
+# 1.20.1 客户端写死「皮肤属性必须由 Mojang 签名、贴图必须来自 *.minecraft.net」，
+# 不加这一段的话皮肤站/离线皮肤在别人眼里永远是默认皮肤。
+[[mixins]]
+    config="gcauthgate.client.mixins.json"

@@ -4,9 +4,11 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.gothen.gcauthgate.Config;
 import com.gothen.gcauthgate.GCAuthgate;
 import com.gothen.gcauthgate.LoginMode;
 import com.gothen.gcauthgate.OfflineUuidMode;
+import com.gothen.gcauthgate.PlayerDataMigrator;
 import com.mojang.authlib.GameProfile;
 import com.mojang.authlib.properties.Property;
 import net.minecraft.server.MinecraftServer;
@@ -66,6 +68,17 @@ public final class AuthResolver {
     /** IP -> [分钟序号, 本分钟已尝试次数] */
     private static final Map<String, long[]> ATTEMPTS = new ConcurrentHashMap<>();
     private static final AtomicInteger WARN_ONCE = new AtomicInteger();
+    /** 离线玩家名字 -> textures 属性；NO_SKIN 表示查过、站点里没这个号（带过期时间，避免一次查不到就永久没皮肤）。 */
+    private static final Property NO_SKIN = new Property("textures", "", (String) null);
+    private static final Map<String, CachedSkin> SKIN_CACHE = new ConcurrentHashMap<>();
+    /** 查不到时的负缓存时长：站点临时挂掉只影响一分钟，不会让玩家整局游戏都光着。 */
+    private static final long NO_SKIN_TTL_MS = 60_000L;
+
+    private record CachedSkin(Property property, long expiresAt) {
+        boolean expired(long now) {
+            return now > expiresAt;
+        }
+    }
 
     private AuthResolver() {
     }
@@ -110,7 +123,7 @@ public final class AuthResolver {
 
     public static Decision decide(GameProfile requested, String serverIdHash, @Nullable InetAddress address) {
         String username = requested.getName();
-        GCAuthgate.Conf conf = GCAuthgate.CONFIG;
+        Config conf = GCAuthgate.CONFIG;
 
         if (!underRateLimit(address)) {
             GCAuthgate.LOGGER.warn("[GCAuthgate] {} <- {} 登录尝试过于频繁，已拒绝",
@@ -170,6 +183,7 @@ public final class AuthResolver {
                 continue;
             }
             GameProfile result = finishSiteProfile(profile, root, conf);
+            PlayerDataMigrator.migrateIfLegacy(result, username);
             info(username, address, "site", root);
             return Decision.allow(result);
         }
@@ -193,8 +207,17 @@ public final class AuthResolver {
             return Decision.deny("already online");
         }
 
+        GameProfile offlineProfile = new GameProfile(id, display);
+        if (conf.skinLookupForOffline()) {
+            Property texture = findOfflineTexture(username, roots, deadline);
+            if (texture != null) {
+                offlineProfile.getProperties().put("textures", texture);
+            }
+        }
+
+        PlayerDataMigrator.migrateIfLegacy(offlineProfile, username);
         info(username, address, "offline", null);
-        return Decision.allow(new GameProfile(id, display));
+        return Decision.allow(offlineProfile);
     }
 
     public static boolean isPremiumIdentity(UUID id) {
@@ -216,7 +239,7 @@ public final class AuthResolver {
     // ------------------------------------------------------------------ 皮肤站结果处理
 
     /** 只改显示名；UUID 默认沿用站点返回的那个（与 authlib-injector 一致，不破坏已有存档）。 */
-    private static GameProfile finishSiteProfile(GameProfile profile, String apiRoot, GCAuthgate.Conf conf) {
+    private static GameProfile finishSiteProfile(GameProfile profile, String apiRoot, Config conf) {
         UUID id = conf.useSiteUuidDirectly() ? profile.getId() : namespacedSiteUuid(apiRoot, profile.getId());
         String name = conf.mode() == LoginMode.SEPARATE
                 ? decorate(profile.getName(), "", conf.skinSiteNameSuffix())
@@ -341,7 +364,9 @@ public final class AuthResolver {
     private static Probe queryMojang(String username, String serverIdHash, @Nullable InetAddress address) {
         StringBuilder url = new StringBuilder(MOJANG_HAS_JOINED)
                 .append("?username=").append(enc(username))
-                .append("&serverId=").append(enc(serverIdHash));
+                .append("&serverId=").append(enc(serverIdHash))
+                // 不带 unsigned=false，Mojang 只回 UUID/名字，不带 textures，客户端就没皮肤
+                .append("&unsigned=false");
         if (GCAuthgate.CONFIG.sendIp() && address != null) {
             url.append("&ip=").append(enc(address.getHostAddress()));
         }
@@ -354,7 +379,8 @@ public final class AuthResolver {
             return Probe.invalid();
         }
         String url = root + "/sessionserver/session/minecraft/hasJoined"
-                + "?username=" + enc(username) + "&serverId=" + enc(serverIdHash);
+                + "?username=" + enc(username) + "&serverId=" + enc(serverIdHash)
+                + "&unsigned=false";
         return probeUrl(url, username);
     }
 
@@ -449,6 +475,132 @@ public final class AuthResolver {
         } catch (Exception e) {
             GCAuthgate.LOGGER.warn("[GCAuthgate] 解析验证结果失败（{}）: {}", fallbackName, e.toString());
             return null;
+        }
+    }
+
+    // ------------------------------------------------------------------ 离线皮肤
+
+    /**
+     * 离线玩家没有 Mojang 会话，自然不会有 textures。
+     * 这里按名字去配置的皮肤站查一次（api/profiles/minecraft -> profile/<uuid>?unsigned=false），
+     * 查到就把站点签好的 textures 属性挂上去，客户端就能正常显示皮肤；查不到就是默认皮肤。
+     */
+    @Nullable
+    private static Property findOfflineTexture(String username, List<String> roots, long deadline) {
+        String cacheKey = username.toLowerCase(Locale.ROOT);
+        CachedSkin cached = SKIN_CACHE.get(cacheKey);
+        if (cached != null) {
+            if (!cached.expired(System.currentTimeMillis())) {
+                return cached.property() == NO_SKIN ? null : cached.property();
+            }
+            SKIN_CACHE.remove(cacheKey, cached);
+        }
+        for (String apiRoot : roots) {
+            String root = apiRoot.endsWith("/") ? apiRoot.substring(0, apiRoot.length() - 1) : apiRoot;
+            if (!isAcceptableRoot(root)) {
+                continue;
+            }
+            if (deadline - System.currentTimeMillis() < 800) {
+                break;
+            }
+            try {
+                JsonElement lookup = postJson(root + "/api/profiles/minecraft",
+                        "[\"" + username.replace("\\", "\\\\").replace("\"", "\\\"") + "\"]", deadline);
+                if (lookup == null || !lookup.isJsonArray() || lookup.getAsJsonArray().isEmpty()) {
+                    continue;
+                }
+                JsonElement first = lookup.getAsJsonArray().get(0);
+                if (!first.isJsonObject() || !first.getAsJsonObject().has("id")) {
+                    continue;
+                }
+                String siteId = first.getAsJsonObject().get("id").getAsString();
+                if (deadline - System.currentTimeMillis() < 800) {
+                    break;
+                }
+                JsonElement profile = getJson(root + "/sessionserver/session/minecraft/profile/"
+                        + siteId + "?unsigned=false", deadline);
+                if (profile == null || !profile.isJsonObject()) {
+                    continue;
+                }
+                JsonObject obj = profile.getAsJsonObject();
+                if (!obj.has("properties") || !obj.get("properties").isJsonArray()) {
+                    continue;
+                }
+                for (JsonElement el : obj.getAsJsonArray("properties")) {
+                    if (!el.isJsonObject()) {
+                        continue;
+                    }
+                    JsonObject prop = el.getAsJsonObject();
+                    if (!prop.has("name") || !prop.has("value")
+                            || !"textures".equals(prop.get("name").getAsString())) {
+                        continue;
+                    }
+                    String signature = prop.has("signature") && !prop.get("signature").isJsonNull()
+                            ? prop.get("signature").getAsString() : null;
+                    Property texture = new Property("textures", prop.get("value").getAsString(), signature);
+                    remember(cacheKey, texture);
+                    return texture;
+                }
+            } catch (Exception e) {
+                if (GCAuthgate.CONFIG.debug()) {
+                    GCAuthgate.LOGGER.warn("[GCAuthgate] 离线皮肤查询失败 {} : {}", root, e.toString());
+                }
+            }
+        }
+        remember(cacheKey, NO_SKIN);
+        return null;
+    }
+
+    private static void remember(String key, Property property) {
+        if (SKIN_CACHE.size() > 8192) {
+            SKIN_CACHE.clear();
+        }
+        long ttl = property == NO_SKIN ? NO_SKIN_TTL_MS : Long.MAX_VALUE / 4;
+        SKIN_CACHE.put(key, new CachedSkin(property, System.currentTimeMillis() + ttl));
+    }
+
+    @Nullable
+    private static JsonElement getJson(String url, long deadline) {
+        return request(url, null, deadline);
+    }
+
+    @Nullable
+    private static JsonElement postJson(String url, String body, long deadline) {
+        return request(url, body, deadline);
+    }
+
+    /** 只用于皮肤查询的轻量请求；失败一律返回 null，不影响登录主流程。 */
+    @Nullable
+    private static JsonElement request(String url, @Nullable String body, long deadline) {
+        HttpURLConnection conn = null;
+        long left = deadline - System.currentTimeMillis();
+        int timeout = (int) Math.max(500, Math.min(GCAuthgate.CONFIG.timeoutMs(), left));
+        try {
+            conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setConnectTimeout(timeout);
+            conn.setReadTimeout(timeout);
+            conn.setRequestProperty("User-Agent", USER_AGENT);
+            conn.setRequestProperty("Accept", "application/json");
+            if (body != null) {
+                conn.setDoOutput(true);
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("Content-Type", "application/json");
+                try (java.io.OutputStream out = conn.getOutputStream()) {
+                    out.write(body.getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            if (conn.getResponseCode() != 200) {
+                return null;
+            }
+            try (InputStream in = conn.getInputStream()) {
+                return JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+            }
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
         }
     }
 

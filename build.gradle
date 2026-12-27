@@ -48,7 +48,7 @@ jar {
                 'Implementation-Title'    : 'gcauthgate',
                 'Implementation-Version'  : project.jar.archiveVersion,
                 'Implementation-Vendor'   : 'Gothen',
-                'MixinConfigs'            : 'gcauthgate.mixins.json'
+                'MixinConfigs'            : 'gcauthgate.mixins.json,gcauthgate.client.mixins.json'
         ])
     }
     finalizedBy 'reobfJar'

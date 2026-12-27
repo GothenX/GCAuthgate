@@ -5,7 +5,8 @@
   "compatibilityLevel": "JAVA_17",
   "plugin": "com.gothen.gcauthgate.mixin.GCAuthgateMixinPlugin",
   "mixins": [
-    "LoginThreadMixin"
+    "LoginThreadMixin",
+    "ProfileKeyMixin"
   ],
   "injectors": {
     "defaultRequire": 1

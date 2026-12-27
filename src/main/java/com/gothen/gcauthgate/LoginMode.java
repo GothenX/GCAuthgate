@@ -12,7 +12,7 @@ public enum LoginMode {
     OPEN,
 
     /**
-     * 身份分离：非正版身份自动加标记（如离线 .Steve / 皮肤站 Steve.），
+     * 身份分离：非正版身份自动加后缀备注（如 Steve -> Steve.），
      * 哪怕和正版玩家重名，名字和 UUID 都不同，不会串号。
      */
     SEPARATE;
