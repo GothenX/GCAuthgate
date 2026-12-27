@@ -147,18 +147,13 @@ public final class AuthResolver {
             sites.add(submit(() -> querySite(root, username, serverIdHash)));
         }
 
+        Probe mojangProbe = null;
         if (mojang != null) {
-            Probe probe = await(mojang, deadline);
-            if (probe != null && probe.state() == State.OK) {
-                PREMIUM.add(probe.profile().getId());
+            mojangProbe = await(mojang, deadline);
+            if (mojangProbe != null && mojangProbe.state() == State.OK) {
+                PREMIUM.add(mojangProbe.profile().getId());
                 info(username, address, "mojang", null);
-                return Decision.allow(probe.profile());
-            }
-            boolean unavailable = probe == null || probe.state() == State.UNAVAILABLE;
-            if (unavailable && conf.failOnMojangOutage()) {
-                // 宁可拒绝，也不要把正版玩家判成离线号，避免同一个人的数据分裂成两份
-                GCAuthgate.LOGGER.warn("[GCAuthgate] {} 登录时无法确认 Mojang 正版状态，按配置拒绝登录", username);
-                return Decision.deny("mojang unreachable");
+                return Decision.allow(mojangProbe.profile());
             }
         }
 
@@ -186,6 +181,14 @@ public final class AuthResolver {
             PlayerDataMigrator.migrateIfLegacy(result, username);
             info(username, address, "site", root);
             return Decision.allow(result);
+        }
+
+        // Mojang 只是「连不上」时按配置拒绝：宁可拒绝，也不要把正版玩家判成离线号导致数据分裂。
+        // 放在皮肤站分支之后，站点自证成功的登录不受 Mojang 抽风牵连。
+        if (mojang != null && (mojangProbe == null || mojangProbe.state() == State.UNAVAILABLE)
+                && conf.failOnMojangOutage()) {
+            GCAuthgate.LOGGER.warn("[GCAuthgate] {} 登录时无法确认 Mojang 正版状态，按配置拒绝登录", username);
+            return Decision.deny("mojang unreachable");
         }
 
         // ---- 离线 ----
@@ -416,6 +419,11 @@ public final class AuthResolver {
 
             int code = conn.getResponseCode();
             if (code == 204 || code == 404) {
+                return Probe.invalid();
+            }
+            if (code == 403 || code == 401) {
+                // 对面明确否认这次会话（非正版 / sessionId 对不上），是「账号无效」而不是「验证源挂了」，
+                // 不能让它把整台服拖进 outage 分支，否则皮肤站与离线玩家会被一起误杀
                 return Probe.invalid();
             }
             if (code == 429) {
