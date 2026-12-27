@@ -1,5 +1,5 @@
 modLoader="javafml"
-loaderVersion="[47,)"
+loaderVersion="[1,)"
 license="MIT"
 issueTrackerURL="https://github.com/GothenX/GCAuthgate/issues"
 logoFile="logo.png"
@@ -59,14 +59,14 @@ authlib 只认 Mojang 签名的 textures 属性，且只允许 *.minecraft.net �
 两端都装，皮肤就对全员可见；客户端不装也不会崩，只是回到默认皮肤。
 
 【要求】
-Minecraft 1.20.1 · Forge 47.3.20 及以上 · Java 17
+Minecraft 1.20.1 · 任意 1.20.1 的 Forge 版本 · Java 17
 服务端必装；想让第三方皮肤对全员可见时，客户端也装同一个 jar。
 '''
 
 [[dependencies.gcauthgate]]
     modId="forge"
     mandatory=true
-    versionRange="${forge_range}"
+    versionRange="*"
     ordering="NONE"
     side="BOTH"
 

@@ -31,7 +31,6 @@ tasks.named('processResources', ProcessResources).configure {
     var replaceProperties = [
             mod_version: project.version,
             mc_version : '1.20.1',
-            forge_range: '[47.3.20,)'
     ]
     inputs.properties replaceProperties
     filesMatching(['META-INF/mods.toml']) {

@@ -170,7 +170,7 @@ A hardening pass driven by a public code review:
 
 ### Requirements
 
-* Minecraft 1.20.1, Forge **47.3.20 or newer** (works on the whole 47.x line)
+* Minecraft 1.20.1, **any Forge build for 1.20.1** (the mods.toml dependency is `*`, no version gate)
 * Java 17
 * Server side only — do **not** install it on clients
 * `online-mode=true` is required, otherwise the mod is bypassed entirely
